@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
 import { getUploadUrl, uploadWithProgress, listVersionFiles, formatBytes } from "@/lib/api";
+import { getExecutableFileVersion } from "@/lib/peVersion";
 
 let _uid = 0;
 const uid = () => `${Date.now()}-${_uid++}`;
@@ -39,6 +40,11 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const autoVersionRef = useRef("");
+  const itemsRef = useRef([]);
+  const versionManuallyEditedRef = useRef(false);
+  const fileScanSessionRef = useRef(0);
+  const versionConflictNotifiedRef = useRef(false);
+  const duplicateVersionNotifiedRef = useRef("");
 
   const suggestFor = (modName) => {
     const m = modules.find((x) => x.module === modName);
@@ -46,18 +52,25 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
   };
 
   useEffect(() => {
-    if (open) {
-      const initial = defaultModule || modules[0]?.module || "";
-      setModule(initial);
-      setNewModuleMode(modules.length === 0);
-      const s = suggestFor(initial);
-      setVersion(s);
-      autoVersionRef.current = s;
-      setItems([]);
-      setSummary("");
-      setExistingNames([]);
-      setBusy(false);
+    if (!open) {
+      fileScanSessionRef.current += 1;
+      return;
     }
+    fileScanSessionRef.current += 1;
+    const initial = defaultModule || modules[0]?.module || "";
+    setModule(initial);
+    setNewModuleMode(modules.length === 0);
+    const s = suggestFor(initial);
+    setVersion(s);
+    autoVersionRef.current = s;
+    itemsRef.current = [];
+    setItems([]);
+    setSummary("");
+    setExistingNames([]);
+    setBusy(false);
+    versionManuallyEditedRef.current = false;
+    versionConflictNotifiedRef.current = false;
+    duplicateVersionNotifiedRef.current = "";
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultModule, modules]);
 
@@ -87,7 +100,7 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
 
   const onModuleChange = (val) => {
     setModule(val);
-    if (!version || version === autoVersionRef.current) {
+    if (!versionManuallyEditedRef.current && (!version || version === autoVersionRef.current)) {
       const s = suggestFor(val);
       setVersion(s);
       autoVersionRef.current = s;
@@ -97,16 +110,74 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
   const addFiles = (fileList) => {
     const incoming = Array.from(fileList || []);
     if (!incoming.length) return;
-    setItems((prev) => {
-      const existing = new Set(prev.map((p) => p.file.name + p.file.size));
-      const add = incoming
-        .filter((f) => !existing.has(f.name + f.size))
-        .map((f) => ({ id: uid(), file: f, progress: 0, status: "pending" }));
-      return [...prev, ...add];
+    const session = fileScanSessionRef.current;
+    const existing = new Set(itemsRef.current.map((item) => item.file.name + item.file.size));
+    const files = incoming.filter((file) => !existing.has(file.name + file.size));
+    if (!files.length) return;
+
+    const added = files.map((file) => ({
+      id: uid(),
+      file,
+      fileVersion: null,
+      checkingVersion: file.name.toLowerCase().endsWith(".exe"),
+      progress: 0,
+      status: "pending",
+    }));
+    const nextItems = [...itemsRef.current, ...added];
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+
+    added.filter((item) => item.checkingVersion).forEach((item) => {
+      const finishVersionScan = (fileVersion) => {
+        if (session !== fileScanSessionRef.current) return;
+        const currentItems = itemsRef.current;
+        if (!currentItems.some((current) => current.id === item.id)) return;
+        const updatedItems = currentItems.map((current) =>
+          current.id === item.id
+            ? { ...current, fileVersion, checkingVersion: false }
+            : current,
+        );
+        itemsRef.current = updatedItems;
+        setItems(updatedItems);
+
+        if (fileVersion && !versionManuallyEditedRef.current) {
+          const versionedExecutable = updatedItems.find((current) => current.fileVersion);
+          setVersion(versionedExecutable.fileVersion);
+          autoVersionRef.current = versionedExecutable.fileVersion;
+        }
+        if (!fileVersion) {
+          toast.warning(`No embedded file version found in ${item.file.name}`);
+        }
+
+        const versions = new Set(
+          updatedItems.map((current) => current.fileVersion).filter(Boolean),
+        );
+        if (versions.size > 1 && !versionConflictNotifiedRef.current) {
+          versionConflictNotifiedRef.current = true;
+          toast.warning("Selected executables have different file versions.");
+        }
+      };
+
+      getExecutableFileVersion(item.file)
+        .then(finishVersionScan)
+        .catch(() => finishVersionScan(null));
     });
   };
 
-  const removeItem = (id) => setItems((prev) => prev.filter((p) => p.id !== id));
+  const removeItem = (id) => {
+    const nextItems = itemsRef.current.filter((item) => item.id !== id);
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    if (new Set(nextItems.map((item) => item.fileVersion).filter(Boolean)).size < 2) {
+      versionConflictNotifiedRef.current = false;
+    }
+    if (!versionManuallyEditedRef.current) {
+      const versionedExecutable = nextItems.find((item) => item.fileVersion);
+      const nextVersion = versionedExecutable?.fileVersion || suggestFor(module);
+      setVersion(nextVersion);
+      autoVersionRef.current = nextVersion;
+    }
+  };
 
   const onDrop = (e) => {
     e.preventDefault();
@@ -114,16 +185,49 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
     addFiles(e.dataTransfer.files);
   };
 
-  const setProgress = (id, patch) =>
-    setItems((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  const setProgress = (id, patch) => {
+    const nextItems = itemsRef.current.map((item) =>
+      item.id === id ? { ...item, ...patch } : item,
+    );
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+  };
 
   const incomingNames = items.map((i) => i.file.name);
   const collisions = incomingNames.filter((n) => existingNames.includes(n));
   const hasReadmeFile = items.some((it) => it.file.name.toLowerCase() === "readme.md");
+  const selectedModule = modules.find(
+    (item) => sanitizeSegment(item.module) === sanitizeSegment(module),
+  );
+  const duplicateExecutable = items.find(
+    (item) =>
+      item.fileVersion && selectedModule?.versions?.includes(item.fileVersion),
+  );
+
+  useEffect(() => {
+    if (!open || !duplicateExecutable) {
+      duplicateVersionNotifiedRef.current = "";
+      return;
+    }
+
+    const key = `${sanitizeSegment(module)}:${duplicateExecutable.fileVersion}`;
+    if (duplicateVersionNotifiedRef.current === key) return;
+
+    duplicateVersionNotifiedRef.current = key;
+    toast.error(
+      `Version ${duplicateExecutable.fileVersion} has already been submitted for ${module}. Remove the duplicate executable or choose another module.`,
+    );
+  }, [open, module, duplicateExecutable]);
 
   const submit = async () => {
     const mod = sanitizeSegment(module);
     const ver = sanitizeSegment(version);
+    if (duplicateExecutable) {
+      toast.error(
+        `Version ${duplicateExecutable.fileVersion} has already been submitted for ${mod}.`,
+      );
+      return;
+    }
     if (!mod || !ver || items.length === 0) {
       toast.error("Enter a module, version and at least one file");
       return;
@@ -201,11 +305,20 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
                   setNewModuleMode(next);
                   if (next) {
                     setModule("");
-                    const s = suggestVersion(null);
+                    versionManuallyEditedRef.current = false;
+                    const s =
+                      itemsRef.current.find((item) => item.fileVersion)?.fileVersion ||
+                      suggestVersion(null);
                     setVersion(s);
                     autoVersionRef.current = s;
                   } else {
+                    versionManuallyEditedRef.current = false;
                     onModuleChange(modules[0]?.module || "");
+                    const detectedVersion = itemsRef.current.find((item) => item.fileVersion)?.fileVersion;
+                    if (detectedVersion) {
+                      setVersion(detectedVersion);
+                      autoVersionRef.current = detectedVersion;
+                    }
                   }
                 }}
                 className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-primary hover:text-primary/80"
@@ -267,12 +380,15 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
           {/* Version (free text) */}
           <div className="space-y-1.5">
             <Label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-              Version (free text — suggested: next minor)
+              Version (from the first .exe when available; editable)
             </Label>
             <Input
               data-testid="upload-version-input"
               value={version}
-              onChange={(e) => setVersion(e.target.value)}
+              onChange={(e) => {
+                versionManuallyEditedRef.current = true;
+                setVersion(e.target.value);
+              }}
               placeholder="e.g. 1.6.0"
               className="border-border bg-background/60 font-mono text-sm text-slate-200"
             />
@@ -355,6 +471,16 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
                         )}
                       </div>
                     </div>
+                    {it.fileVersion && (
+                      <div className="mt-1 font-mono text-[10px] text-primary">
+                        Embedded file version: {it.fileVersion}
+                      </div>
+                    )}
+                    {it.checkingVersion && (
+                      <div className="mt-1 font-mono text-[10px] text-muted-foreground">
+                        Reading embedded file version…
+                      </div>
+                    )}
                     {(it.status === "uploading" || it.status === "done") && (
                       <div className="mt-2 flex items-center gap-2">
                         <Progress data-testid={`upload-file-progress-${it.file.name}`} value={it.progress} className="h-1.5" />
@@ -373,7 +499,12 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
           <Button
             data-testid="upload-submit-button"
             onClick={submit}
-            disabled={busy || items.length === 0}
+            disabled={
+              busy ||
+              items.length === 0 ||
+              items.some((item) => item.checkingVersion) ||
+              Boolean(duplicateExecutable)
+            }
             className="w-full gap-2 bg-primary font-mono text-xs font-semibold text-primary-foreground hover:bg-primary/90 active:scale-[0.98]"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UploadCloud className="h-4 w-4" />}
