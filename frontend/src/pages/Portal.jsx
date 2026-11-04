@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { AlertTriangle, Boxes, ChevronRight, RefreshCw } from "lucide-react";
+import { AlertTriangle, Boxes, ChevronRight, FolderPlus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -76,6 +76,7 @@ export default function Portal() {
     ? groupsClaim.includes("ADMIN")
     : groupsClaim === "ADMIN";
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [createModuleOnOpen, setCreateModuleOnOpen] = useState(false);
   const [readmeText, setReadmeText] = useState(null);
   const [readmeLoading, setReadmeLoading] = useState(false);
 
@@ -292,8 +293,25 @@ export default function Portal() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[260px_1fr]">
             {/* Module sidebar */}
             <aside className="lg:sticky lg:top-24 lg:self-start">
-              <div className="mb-3 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-                <Boxes className="h-3.5 w-3.5 text-primary" /> Modules
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+                  <Boxes className="h-3.5 w-3.5 text-primary" /> Modules
+                </div>
+                {auth.isAuthenticated && (
+                  <Button
+                    data-testid="create-module-button"
+                    onClick={() => {
+                      setCreateModuleOnOpen(true);
+                      setUploadOpen(true);
+                    }}
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5 border-primary/30 bg-primary/10 font-mono text-[10px] text-primary hover:bg-primary/20"
+                  >
+                    <FolderPlus className="h-3.5 w-3.5" />
+                    NEW MODULE
+                  </Button>
+                )}
               </div>
               <div data-testid="module-list" className="space-y-2">
                 {loading && !modules.length
@@ -353,7 +371,10 @@ export default function Portal() {
                     downloadingAll={downloadingAll}
                     canChooseDownloadFolder={supportsDirectoryPicker}
                     isAdmin={isAdmin && auth.isAuthenticated}
-                    onUpload={() => setUploadOpen(true)}
+                    onUpload={() => {
+                      setCreateModuleOnOpen(false);
+                      setUploadOpen(true);
+                    }}
                     onDeleteVersion={() => setDeleteTarget({ type: "version" })}
                   />
                   <ReadmeNotes content={readmeText} loading={readmeLoading} />
@@ -379,9 +400,13 @@ export default function Portal() {
       <PresignedModal open={modalOpen} onOpenChange={setModalOpen} link={modalLink} />
       <UploadModal
         open={uploadOpen}
-        onOpenChange={setUploadOpen}
+        onOpenChange={(open) => {
+          setUploadOpen(open);
+          if (!open) setCreateModuleOnOpen(false);
+        }}
         modules={modules}
         defaultModule={selectedName}
+        createModuleOnOpen={createModuleOnOpen}
         idToken={idToken}
         uploaderName={displayName}
         uploaderEmail={email}

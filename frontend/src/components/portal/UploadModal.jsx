@@ -30,7 +30,7 @@ const suggestVersion = (latest) => {
 
 const sanitizeSegment = (s) => s.trim().replace(/[/\\]/g, "").replace(/\s+/g, "-");
 
-export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToken, uploaderName, uploaderEmail, onUploaded }) => {
+export const UploadModal = ({ open, onOpenChange, modules, defaultModule, createModuleOnOpen, idToken, uploaderName, uploaderEmail, onUploaded }) => {
   const [module, setModule] = useState(defaultModule || "");
   const [newModuleMode, setNewModuleMode] = useState(false);
   const [version, setVersion] = useState("1.0.0");
@@ -57,10 +57,11 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
       return;
     }
     fileScanSessionRef.current += 1;
-    const initial = defaultModule || modules[0]?.module || "";
+    const initialNewModuleMode = createModuleOnOpen || modules.length === 0;
+    const initial = initialNewModuleMode ? "" : defaultModule || modules[0]?.module || "";
     setModule(initial);
-    setNewModuleMode(modules.length === 0);
-    const s = suggestFor(initial);
+    setNewModuleMode(initialNewModuleMode);
+    const s = initialNewModuleMode ? suggestVersion(null) : suggestFor(initial);
     setVersion(s);
     autoVersionRef.current = s;
     itemsRef.current = [];
@@ -72,7 +73,7 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
     versionConflictNotifiedRef.current = false;
     duplicateVersionNotifiedRef.current = "";
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, defaultModule, modules]);
+  }, [open, defaultModule, createModuleOnOpen, modules]);
 
   // Overwrite guard: check what already exists at module/version.
   useEffect(() => {
@@ -284,11 +285,13 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, idToke
       <DialogContent data-testid="upload-modal" className="max-h-[90vh] overflow-y-auto border-border bg-popover/95 backdrop-blur-xl sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 font-mono text-lg text-slate-50">
-            <UploadCloud className="h-5 w-5 text-primary" /> Upload Artifacts
+            {newModuleMode ? <FolderPlus className="h-5 w-5 text-primary" /> : <UploadCloud className="h-5 w-5 text-primary" />}
+            {newModuleMode ? "Create Module" : "Upload Artifacts"}
           </DialogTitle>
           <DialogDescription className="font-sans text-xs text-muted-foreground">
-            Admin only. Files upload to{" "}
-            <span className="font-mono text-slate-200">{targetLabel}</span> in the S3 bucket.
+            {newModuleMode ? "Choose a module name and upload files to " : "Admin only. Files upload to "}
+            <span className="font-mono text-slate-200">{targetLabel}</span>
+            {newModuleMode ? " in the S3 bucket to create it." : " in the S3 bucket."}
           </DialogDescription>
         </DialogHeader>
 
