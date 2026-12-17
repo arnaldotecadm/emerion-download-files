@@ -1,4 +1,4 @@
-import { S3Client, ListObjectsV2Command, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, ListObjectsV2Command, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { fromCognitoIdentityPool } from "@aws-sdk/credential-providers";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -30,6 +30,68 @@ const getS3 = (idToken) => {
   return _client;
 };
 
+const publicObjectUrl = (key, downloadName) => {
+  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const url = new URL(`https://${BUCKET}.s3.${REGION}.amazonaws.com/${encodedKey}`);
+  if (downloadName) {
+    url.searchParams.set("response-content-disposition", `attachment; filename="${downloadName}"`);
+  }
+  return url.toString();
+};
+
+const xmlText = (node, name) =>
+  node.getElementsByTagNameNS("*", name)[0]?.textContent || "";
+
+const parseXml = (text) => {
+  const document = new DOMParser().parseFromString(text, "application/xml");
+  if (document.getElementsByTagName("parsererror").length) {
+    throw new Error("S3 returned an invalid XML response");
+  }
+  return document;
+};
+
+const publicListLevel = async (prefix) => {
+  const folders = [];
+  const objects = [];
+  let token;
+  do {
+    const url = new URL(`https://${BUCKET}.s3.${REGION}.amazonaws.com/`);
+    url.searchParams.set("list-type", "2");
+    url.searchParams.set("delimiter", "/");
+    url.searchParams.set("prefix", prefix);
+    if (token) url.searchParams.set("continuation-token", token);
+
+    const response = await fetch(url);
+    const body = await response.text();
+    const document = parseXml(body);
+    if (!response.ok) {
+      const code = xmlText(document, "Code");
+      const message = xmlText(document, "Message");
+      throw new Error(code ? `S3 ${code}: ${message || "request denied"}` : `S3 request failed (${response.status})`);
+    }
+
+    Array.from(document.getElementsByTagNameNS("*", "CommonPrefixes"))
+      .map((node) => xmlText(node, "Prefix"))
+      .filter(Boolean)
+      .forEach((folder) => folders.push(folder));
+    Array.from(document.getElementsByTagNameNS("*", "Contents")).forEach((node) => {
+      const key = xmlText(node, "Key");
+      if (key && !key.endsWith("/")) {
+        objects.push({
+          Key: key,
+          Size: Number(xmlText(node, "Size")),
+          LastModified: xmlText(node, "LastModified"),
+        });
+      }
+    });
+
+    const truncated = xmlText(document, "IsTruncated") === "true";
+    token = truncated ? xmlText(document, "NextContinuationToken") : undefined;
+    if (truncated && !token) throw new Error("S3 omitted the continuation token for a paginated listing");
+  } while (token);
+  return { folders: [...new Set(folders)].sort(), objects };
+};
+
 const seg = (prefix, parent) => prefix.slice(parent.length).replace(/\/$/, "");
 
 const versionSortKey = (version) => {
@@ -49,23 +111,6 @@ const compareVersions = (a, b) => {
   return b.localeCompare(a);
 };
 
-const listLevel = async (s3, prefix) => {
-  const folders = [];
-  const objects = [];
-  let token;
-  do {
-    const r = await s3.send(
-      new ListObjectsV2Command({ Bucket: BUCKET, Prefix: prefix, Delimiter: "/", ContinuationToken: token })
-    );
-    (r.CommonPrefixes || []).forEach((c) => folders.push(c.Prefix));
-    (r.Contents || []).forEach((o) => {
-      if (!o.Key.endsWith("/")) objects.push(o);
-    });
-    token = r.IsTruncated ? r.NextContinuationToken : undefined;
-  } while (token);
-  return { folders: [...new Set(folders)].sort(), objects };
-};
-
 const toFile = (o) => ({
   key: o.Key,
   name: o.Key.replace(/\/$/, "").split("/").pop(),
@@ -73,20 +118,20 @@ const toFile = (o) => ({
   last_modified: o.LastModified ? new Date(o.LastModified).toISOString() : null,
 });
 
-const filesFor = async (s3, prefix) => {
-  const { objects } = await listLevel(s3, prefix);
+const filesFor = async (prefix) => {
+  const { objects } = await publicListLevel(prefix);
   return objects.map(toFile).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 };
 
-const buildModule = async (s3, modulePrefix) => {
+const buildModule = async (modulePrefix) => {
   const name = seg(modulePrefix, BASE_PREFIX);
-  const { folders, objects } = await listLevel(s3, modulePrefix);
+  const { folders, objects } = await publicListLevel(modulePrefix);
   const versions = folders.map((f) => seg(f, modulePrefix)).sort(compareVersions);
   let latest = null;
   let files = [];
   if (versions.length) {
     latest = versions[0];
-    files = await filesFor(s3, `${modulePrefix}${latest}/`);
+    files = await filesFor(`${modulePrefix}${latest}/`);
   } else {
     files = objects.map(toFile);
   }
@@ -102,43 +147,35 @@ const buildModule = async (s3, modulePrefix) => {
   };
 };
 
-export const getStatus = async (idToken) => {
+export const getStatus = async () => {
   try {
-    await listLevel(getS3(idToken), BASE_PREFIX);
+    await publicListLevel(BASE_PREFIX);
     return { connected: true, bucket: BUCKET, region: REGION, base_prefix: BASE_PREFIX };
   } catch (e) {
     return { connected: false, bucket: BUCKET, region: REGION, error: e?.message || "S3 error" };
   }
 };
 
-export const getModules = async (idToken) => {
-  const s3 = getS3(idToken);
-  const { folders } = await listLevel(s3, BASE_PREFIX);
-  return Promise.all(folders.map((mp) => buildModule(s3, mp)));
+export const getModules = async () => {
+  const { folders } = await publicListLevel(BASE_PREFIX);
+  return Promise.all(folders.map((mp) => buildModule(mp)));
 };
 
-export const getModule = async (module, version, idToken) => {
-  const s3 = getS3(idToken);
+export const getModule = async (module, version) => {
   const modulePrefix = `${BASE_PREFIX}${module}/`;
-  const info = await buildModule(s3, modulePrefix);
+  const info = await buildModule(modulePrefix);
   if (version && info.versions.includes(version)) {
     const versionPrefix = `${modulePrefix}${version}/`;
-    info.files = await filesFor(s3, versionPrefix);
+    info.files = await filesFor(versionPrefix);
     info.file_count = info.files.length;
     info.total_size = info.files.reduce((s, f) => s + (f.size || 0), 0);
   }
   return info;
 };
 
-export const getDownloadUrl = async (key, idToken) => {
-  const s3 = getS3(idToken);
+export const getDownloadUrl = async (key) => {
   const name = key.replace(/\/$/, "").split("/").pop();
-  const url = await getSignedUrl(
-    s3,
-    new GetObjectCommand({ Bucket: BUCKET, Key: key, ResponseContentDisposition: `attachment; filename="${name}"` }),
-    { expiresIn: PRESIGN_EXPIRY }
-  );
-  return { key, name, url, expires_in: PRESIGN_EXPIRY };
+  return { key, name, url: publicObjectUrl(key, name) };
 };
 
 export const uploadFiles = async (module, version, files, idToken) => {
@@ -187,13 +224,14 @@ export const uploadWithProgress = (url, file, onProgress) =>
     xhr.send(file);
   });
 
-export const getFileText = async (key, idToken) => {
-  const r = await getS3(idToken).send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
-  return r.Body.transformToString();
+export const getFileText = async (key) => {
+  const response = await fetch(publicObjectUrl(key));
+  if (!response.ok) throw new Error(`S3 GetObject failed (${response.status})`);
+  return response.text();
 };
 
-export const listVersionFiles = (module, version, idToken) =>
-  filesFor(getS3(idToken), `${BASE_PREFIX}${module}/${version}/`);
+export const listVersionFiles = (module, version) =>
+  filesFor(`${BASE_PREFIX}${module}/${version}/`);
 
 export const deleteKey = async (key, idToken) => {
   await getS3(idToken).send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }));

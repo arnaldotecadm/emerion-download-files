@@ -101,7 +101,7 @@ export default function Portal() {
     isRefresh ? setRefreshing(true) : setLoading(true);
     setError(null);
     try {
-      const [st, mods] = await Promise.all([getStatus(idToken), getModules(idToken)]);
+      const [st, mods] = await Promise.all([getStatus(), getModules()]);
       setStatus(st);
       setModules(mods);
       if (mods.length > 0) {
@@ -113,7 +113,7 @@ export default function Portal() {
         setDetail(null);
       }
     } catch (e) {
-      setError("Unable to reach the S3 distribution service. Check AWS connectivity and try again.");
+      setError(e?.message || "Unable to load public S3 releases.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -134,7 +134,7 @@ export default function Portal() {
     }
     let active = true;
     setReadmeLoading(true);
-    getFileText(readme.key, idToken)
+    getFileText(readme.key)
       .then((t) => active && setReadmeText(t))
       .catch(() => active && setReadmeText(null))
       .finally(() => active && setReadmeLoading(false));
@@ -156,7 +156,7 @@ export default function Portal() {
     setSelectedVersion(version);
     setFilesLoading(true);
     try {
-      const d = await getModule(detail.module, version, idToken);
+      const d = await getModule(detail.module, version);
       setDetail(d);
     } catch {
       toast.error("Failed to load version files");
@@ -172,7 +172,7 @@ export default function Portal() {
         ? window.showSaveFilePicker({ suggestedName: file.name })
         : null;
       const fileHandle = fileHandlePromise ? await fileHandlePromise : null;
-      const link = await getDownloadUrl(file.key, idToken);
+      const link = await getDownloadUrl(file.key);
       if (fileHandle) {
         await saveUrlToHandle(link.url, fileHandle);
         toast.success(`Saved ${file.name}`);
@@ -202,7 +202,7 @@ export default function Portal() {
         const failedFiles = [];
         for (const file of detail.files) {
           try {
-            const link = await getDownloadUrl(file.key, idToken);
+            const link = await getDownloadUrl(file.key);
             const fileHandle = await directoryHandle.getFileHandle(file.name, { create: true });
             await saveUrlToHandle(link.url, fileHandle);
             savedCount += 1;
@@ -216,7 +216,7 @@ export default function Portal() {
       }
       for (const file of detail.files) {
         try {
-          const link = await getDownloadUrl(file.key, idToken);
+          const link = await getDownloadUrl(file.key);
           triggerBrowserDownload(link.url);
           await new Promise((r) => setTimeout(r, 700));
         } catch {

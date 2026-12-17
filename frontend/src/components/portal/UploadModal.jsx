@@ -87,7 +87,7 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
     let active = true;
     const t = setTimeout(async () => {
       try {
-        const existing = await listVersionFiles(mod, ver, idToken);
+        const existing = await listVersionFiles(mod, ver);
         if (active) setExistingNames(existing.map((f) => f.name));
       } catch {
         if (active) setExistingNames([]);
