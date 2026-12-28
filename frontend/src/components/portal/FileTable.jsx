@@ -1,6 +1,5 @@
-import { motion } from "framer-motion";
+﻿import { motion } from "framer-motion";
 import {
-  Download,
   FileArchive,
   FileCog,
   FileCheck2,
@@ -53,9 +52,6 @@ export const FileTable = ({
   loading,
   search,
   setSearch,
-  onDownload,
-  downloadingKey,
-  canChooseDownloadLocation,
   isAdmin,
   onDelete,
   deletingKey,
@@ -117,7 +113,6 @@ export const FileTable = ({
             {visible.map((f, idx) => {
               const cat = fileCategory(f.name);
               const Icon = CAT_ICON[cat] || FileText;
-              const busy = downloadingKey === f.key;
               return (
                 <motion.div
                   key={f.key}
@@ -157,23 +152,6 @@ export const FileTable = ({
                     {fmtDate(f.last_modified)}
                   </div>
                   <div className="col-span-1 flex items-center gap-1.5 sm:justify-end">
-                    <Button
-                      data-testid={`download-file-button-${f.name}`}
-                      onClick={() => onDownload(f)}
-                      disabled={busy}
-                      title={canChooseDownloadLocation ? "Choose where to save this file" : "Download file"}
-                      aria-label={`${canChooseDownloadLocation ? "Choose where to save" : "Download"} ${f.name}`}
-                      size="sm"
-                      variant="outline"
-                      className="gap-1.5 border-primary/30 bg-primary/10 font-mono text-[11px] text-primary hover:bg-primary/20 active:scale-[0.98]"
-                    >
-                      {busy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Download className="h-3.5 w-3.5" />
-                      )}
-                      <span className="sm:hidden">Download</span>
-                    </Button>
                     {isAdmin && (
                       <Button
                         data-testid={`delete-file-button-${f.name}`}
@@ -200,3 +178,5 @@ export const FileTable = ({
     </div>
   );
 };
+
+

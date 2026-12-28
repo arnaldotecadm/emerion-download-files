@@ -1,4 +1,4 @@
-import { motion } from "framer-motion";
+﻿import { motion } from "framer-motion";
 import { Database, RefreshCw, ShieldCheck, Boxes, LogIn, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -40,7 +40,7 @@ export const Header = ({ status, onRefresh, refreshing, auth }) => {
                 connected ? "bg-emerald-400" : "bg-destructive"
               }`}
             />
-            {connected ? "S3 CONNECTED" : "DISCONNECTED"}
+            {connected ? "HUB CONNECTED" : "DISCONNECTED"}
           </Badge>
 
           {status?.region && (
@@ -109,3 +109,4 @@ export const Header = ({ status, onRefresh, refreshing, auth }) => {
     </header>
   );
 };
+

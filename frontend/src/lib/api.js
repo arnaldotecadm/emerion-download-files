@@ -1,4 +1,4 @@
-import { S3Client, ListObjectsV2Command, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+﻿import { S3Client, ListObjectsV2Command, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { fromCognitoIdentityPool } from "@aws-sdk/credential-providers";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -30,70 +30,6 @@ const getS3 = (idToken) => {
   return _client;
 };
 
-const publicObjectUrl = (key, downloadName) => {
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
-  const url = new URL(`https://${BUCKET}.s3.${REGION}.amazonaws.com/${encodedKey}`);
-  if (downloadName) {
-    url.searchParams.set("response-content-disposition", `attachment; filename="${downloadName}"`);
-  }
-  return url.toString();
-};
-
-const xmlText = (node, name) =>
-  node.getElementsByTagNameNS("*", name)[0]?.textContent || "";
-
-const parseXml = (text) => {
-  const document = new DOMParser().parseFromString(text, "application/xml");
-  if (document.getElementsByTagName("parsererror").length) {
-    throw new Error("S3 returned an invalid XML response");
-  }
-  return document;
-};
-
-const publicListLevel = async (prefix) => {
-  const folders = [];
-  const objects = [];
-  let token;
-  do {
-    const url = new URL(`https://${BUCKET}.s3.${REGION}.amazonaws.com/`);
-    url.searchParams.set("list-type", "2");
-    url.searchParams.set("delimiter", "/");
-    url.searchParams.set("prefix", prefix);
-    if (token) url.searchParams.set("continuation-token", token);
-
-    const response = await fetch(url);
-    const body = await response.text();
-    const document = parseXml(body);
-    if (!response.ok) {
-      const code = xmlText(document, "Code");
-      const message = xmlText(document, "Message");
-      throw new Error(code ? `S3 ${code}: ${message || "request denied"}` : `S3 request failed (${response.status})`);
-    }
-
-    Array.from(document.getElementsByTagNameNS("*", "CommonPrefixes"))
-      .map((node) => xmlText(node, "Prefix"))
-      .filter(Boolean)
-      .forEach((folder) => folders.push(folder));
-    Array.from(document.getElementsByTagNameNS("*", "Contents")).forEach((node) => {
-      const key = xmlText(node, "Key");
-      if (key && !key.endsWith("/")) {
-        objects.push({
-          Key: key,
-          Size: Number(xmlText(node, "Size")),
-          LastModified: xmlText(node, "LastModified"),
-        });
-      }
-    });
-
-    const truncated = xmlText(document, "IsTruncated") === "true";
-    token = truncated ? xmlText(document, "NextContinuationToken") : undefined;
-    if (truncated && !token) throw new Error("S3 omitted the continuation token for a paginated listing");
-  } while (token);
-  return { folders: [...new Set(folders)].sort(), objects };
-};
-
-const seg = (prefix, parent) => prefix.slice(parent.length).replace(/\/$/, "");
-
 const versionSortKey = (version) => {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
   return match ? [1, ...match.slice(1).map(Number), version] : [0, version];
@@ -111,35 +47,49 @@ const compareVersions = (a, b) => {
   return b.localeCompare(a);
 };
 
-const toFile = (o) => ({
-  key: o.Key,
-  name: o.Key.replace(/\/$/, "").split("/").pop(),
-  size: o.Size,
-  last_modified: o.LastModified ? new Date(o.LastModified).toISOString() : null,
-});
+const HUB_URL = (process.env.REACT_APP_VERTICEHUB_URL || "").replace(/\/$/, "");
 
-const filesFor = async (prefix) => {
-  const { objects } = await publicListLevel(prefix);
-  return objects.map(toFile).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+const hubGet = async (path, idToken) => {
+  let response;
+  try {
+    response = await fetch(`${HUB_URL}/api/v1${path}`, {
+      headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+    });
+  } catch {
+    throw new Error("Unable to reach VerticeHub");
+  }
+  if (!response.ok) {
+    let message;
+    try {
+      message = (await response.json())?.message;
+    } catch {
+      // non-JSON error body
+    }
+    throw new Error(message || `VerticeHub request failed (${response.status})`);
+  }
+  return response.json();
 };
 
-const buildModule = async (modulePrefix) => {
-  const name = seg(modulePrefix, BASE_PREFIX);
-  const { folders, objects } = await publicListLevel(modulePrefix);
-  const versions = folders.map((f) => seg(f, modulePrefix)).sort(compareVersions);
-  let latest = null;
-  let files = [];
-  if (versions.length) {
-    latest = versions[0];
-    files = await filesFor(`${modulePrefix}${latest}/`);
-  } else {
-    files = objects.map(toFile);
-  }
+const toFile = (module, version, f) => ({
+  key: `${BASE_PREFIX}${module}/${version}/${f.name}`,
+  name: f.name,
+  size: f.size,
+  last_modified: f.lastModified ? new Date(f.lastModified).toISOString() : null,
+});
+
+const sortFiles = (files) =>
+  files.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+
+const buildModule = (mod, latest) => {
+  const versions = mod.versions.map((v) => v.name).sort(compareVersions);
+  const latestVersion = latest?.version || versions[0] || null;
+  const latestFiles = latest?.files || mod.versions.find((v) => v.name === latestVersion)?.files || [];
+  const files = sortFiles(latestFiles.map((f) => toFile(mod.name, latestVersion, f)));
   return {
-    module: name,
-    prefix: modulePrefix,
-    latest_version: latest,
-    latest_prefix: latest ? `${modulePrefix}${latest}/` : modulePrefix,
+    module: mod.name,
+    prefix: `${BASE_PREFIX}${mod.name}/`,
+    latest_version: latestVersion,
+    latest_prefix: latestVersion ? `${BASE_PREFIX}${mod.name}/${latestVersion}/` : `${BASE_PREFIX}${mod.name}/`,
     versions,
     files,
     file_count: files.length,
@@ -147,37 +97,79 @@ const buildModule = async (modulePrefix) => {
   };
 };
 
-export const getStatus = async () => {
+let _tree = null;
+
+export const getModules = async (idToken) => {
+  const [tree, latest] = await Promise.all([
+    hubGet("/files/tree", idToken),
+    hubGet("/files/latest-versions", idToken),
+  ]);
+  _tree = tree;
+  const latestByModule = new Map(latest.map((l) => [l.module, l]));
+  return (tree.modules || []).map((m) => buildModule(m, latestByModule.get(m.name)));
+};
+
+export const getStatus = async (idToken) => {
   try {
-    await publicListLevel(BASE_PREFIX);
-    return { connected: true, bucket: BUCKET, region: REGION, base_prefix: BASE_PREFIX };
+    await hubGet("/files/latest-versions", idToken);
+    return { connected: true, source: HUB_URL };
   } catch (e) {
-    return { connected: false, bucket: BUCKET, region: REGION, error: e?.message || "S3 error" };
+    return { connected: false, source: HUB_URL, error: e?.message || "VerticeHub error" };
   }
 };
 
-export const getModules = async () => {
-  const { folders } = await publicListLevel(BASE_PREFIX);
-  return Promise.all(folders.map((mp) => buildModule(mp)));
+export const listVersionFiles = async (module, version, idToken) => {
+  const tree = await hubGet("/files/tree", idToken);
+  _tree = tree;
+  const v = tree.modules?.find((m) => m.name === module)?.versions.find((x) => x.name === version);
+  return sortFiles((v?.files || []).map((f) => toFile(module, version, f)));
 };
 
-export const getModule = async (module, version) => {
-  const modulePrefix = `${BASE_PREFIX}${module}/`;
-  const info = await buildModule(modulePrefix);
-  if (version && info.versions.includes(version)) {
-    const versionPrefix = `${modulePrefix}${version}/`;
-    info.files = await filesFor(versionPrefix);
+export const getModule = async (module, version, idToken) => {
+  const tree = _tree || (await hubGet("/files/tree", idToken));
+  const mod = tree.modules?.find((m) => m.name === module);
+  if (!mod) throw new Error(`Module ${module} not found`);
+  const info = buildModule(mod, null);
+  const v = mod.versions.find((x) => x.name === version);
+  if (v) {
+    info.files = sortFiles(v.files.map((f) => toFile(module, version, f)));
     info.file_count = info.files.length;
     info.total_size = info.files.reduce((s, f) => s + (f.size || 0), 0);
   }
   return info;
 };
-
-export const getDownloadUrl = async (key) => {
-  const name = key.replace(/\/$/, "").split("/").pop();
-  return { key, name, url: publicObjectUrl(key, name) };
+// Downloads a whole module version as a ZIP through VerticeHub (the S3 bucket stays private).
+export const downloadVersionZip = async (module, version, idToken) => {
+  let response;
+  try {
+    response = await fetch(
+      `${HUB_URL}/api/v1/files/${encodeURIComponent(module)}/${encodeURIComponent(version)}/download`,
+      { headers: idToken ? { Authorization: `Bearer ${idToken}` } : {} },
+    );
+  } catch {
+    throw new Error("Unable to reach VerticeHub");
+  }
+  if (!response.ok) {
+    let message;
+    try {
+      message = (await response.json())?.message;
+    } catch {
+      // non-JSON error body
+    }
+    throw new Error(message || `Download failed (${response.status})`);
+  }
+  const blob = await response.blob();
+  const match = /filename="?([^";]+)"?/.exec(response.headers.get("Content-Disposition") || "");
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = match?.[1] || `${module}-${version}.zip`;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 };
-
 export const uploadFiles = async (module, version, files, idToken) => {
   const s3 = getS3(idToken);
   const uploaded = [];
@@ -224,14 +216,51 @@ export const uploadWithProgress = (url, file, onProgress) =>
     xhr.send(file);
   });
 
+
+
+const hubErrorMessage = (xhr) => {
+  try {
+    const body = JSON.parse(xhr.responseText);
+    if (body?.message) return body.message;
+  } catch {
+    // body is not JSON; fall through to the generic message
+  }
+  if (xhr.status === 413) return "File is too large";
+  return `Upload failed (HTTP ${xhr.status})`;
+};
+
+// Sends one .exe to VerticeHub (POST /api/v1/files/{module}/upload) with real upload progress.
+export const uploadFileToHub = (module, file, version, idToken, onProgress) =>
+  new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (version) form.append("version", version);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${HUB_URL}/api/v1/files/${encodeURIComponent(module)}/upload`);
+    if (idToken) xhr.setRequestHeader("Authorization", `Bearer ${idToken}`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText));
+        } catch {
+          resolve({});
+        }
+      } else {
+        reject(new Error(hubErrorMessage(xhr)));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Network error"));
+    xhr.send(form);
+  });
+
 export const getFileText = async (key) => {
   const response = await fetch(publicObjectUrl(key));
   if (!response.ok) throw new Error(`S3 GetObject failed (${response.status})`);
   return response.text();
 };
-
-export const listVersionFiles = (module, version) =>
-  filesFor(`${BASE_PREFIX}${module}/${version}/`);
 
 export const deleteKey = async (key, idToken) => {
   await getS3(idToken).send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }));
@@ -267,3 +296,8 @@ export const fileCategory = (name) => {
   if (["sha256", "md5", "sig", "asc", "sum"].includes(ext)) return "checksums";
   return "docs";
 };
+
+
+
+
+

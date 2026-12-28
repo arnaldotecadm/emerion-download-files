@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import { UploadCloud, Loader2, FileUp, X, CheckCircle2, AlertCircle, FolderPlus, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -11,9 +11,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
-import { getUploadUrl, uploadWithProgress, listVersionFiles, formatBytes } from "@/lib/api";
+import { uploadFileToHub, listVersionFiles, formatBytes } from "@/lib/api";
 import { getExecutableFileVersion } from "@/lib/peVersion";
 
 let _uid = 0;
@@ -34,7 +33,6 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
   const [module, setModule] = useState(defaultModule || "");
   const [newModuleMode, setNewModuleMode] = useState(false);
   const [version, setVersion] = useState("1.0.0");
-  const [summary, setSummary] = useState("");
   const [items, setItems] = useState([]); // { id, file, progress, status }
   const [existingNames, setExistingNames] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -66,7 +64,6 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
     autoVersionRef.current = s;
     itemsRef.current = [];
     setItems([]);
-    setSummary("");
     setExistingNames([]);
     setBusy(false);
     versionManuallyEditedRef.current = false;
@@ -87,7 +84,7 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
     let active = true;
     const t = setTimeout(async () => {
       try {
-        const existing = await listVersionFiles(mod, ver);
+        const existing = await listVersionFiles(mod, ver, idToken);
         if (active) setExistingNames(existing.map((f) => f.name));
       } catch {
         if (active) setExistingNames([]);
@@ -109,24 +106,27 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
   };
 
   const addFiles = (fileList) => {
-    const incoming = Array.from(fileList || []);
-    if (!incoming.length) return;
+    // One file per upload: a new selection replaces the previous one.
+    const file = Array.from(fileList || [])[0];
+    if (!file || busy) return;
+    if (!file.name.toLowerCase().endsWith(".exe")) {
+      toast.error("Only .exe files can be uploaded");
+      return;
+    }
     const session = fileScanSessionRef.current;
-    const existing = new Set(itemsRef.current.map((item) => item.file.name + item.file.size));
-    const files = incoming.filter((file) => !existing.has(file.name + file.size));
-    if (!files.length) return;
+    versionConflictNotifiedRef.current = false;
 
-    const added = files.map((file) => ({
+    const added = [{
       id: uid(),
       file,
       fileVersion: null,
-      checkingVersion: file.name.toLowerCase().endsWith(".exe"),
+      checkingVersion: true,
       progress: 0,
       status: "pending",
-    }));
-    const nextItems = [...itemsRef.current, ...added];
-    itemsRef.current = nextItems;
-    setItems(nextItems);
+      error: "",
+    }];
+    itemsRef.current = added;
+    setItems(added);
 
     added.filter((item) => item.checkingVersion).forEach((item) => {
       const finishVersionScan = (fileVersion) => {
@@ -196,7 +196,6 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
 
   const incomingNames = items.map((i) => i.file.name);
   const collisions = incomingNames.filter((n) => existingNames.includes(n));
-  const hasReadmeFile = items.some((it) => it.file.name.toLowerCase() === "readme.md");
   const selectedModule = modules.find(
     (item) => sanitizeSegment(item.module) === sanitizeSegment(module),
   );
@@ -222,62 +221,36 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
 
   const submit = async () => {
     const mod = sanitizeSegment(module);
-    const ver = sanitizeSegment(version);
+    const ver = version.trim();
     if (duplicateExecutable) {
       toast.error(
         `Version ${duplicateExecutable.fileVersion} has already been submitted for ${mod}.`,
       );
       return;
     }
-    if (!mod || !ver || items.length === 0) {
-      toast.error("Enter a module, version and at least one file");
+    if (!mod || items.length === 0) {
+      toast.error("Enter a module and choose a file");
       return;
     }
-    if (!hasReadmeFile && !summary.trim()) {
-      toast.error("Enter version notes or include a README.md file");
-      return;
-    }
+    const it = items[0];
     setBusy(true);
-    const queue = [...items];
-    if (!hasReadmeFile && summary.trim()) {
-      const safeName = (uploaderName || "Unknown user")
-        .replace(/[\r\n]+/g, " ")
-        .replace(/([\\`*_[\]<>])/g, "\\$1");
-      const safeEmail = uploaderEmail
-        ?.replace(/[\r\n]+/g, " ")
-        .replace(/([\\`*_[\]<>])/g, "\\$1");
-      const uploader = safeEmail
-        ? `${safeName} ([${safeEmail}](mailto:${encodeURIComponent(uploaderEmail)}))`
-        : safeName;
-      const metadata = `**Uploaded by:** ${uploader}  \n**Uploaded at:** ${new Date().toISOString()}\n\n`;
-      const readme = new File([`${metadata}**Changes:**\n\n${summary.trim()}\n`], "README.md", { type: "text/markdown" });
-      queue.push({ id: "readme", file: readme, progress: 0, status: "pending" });
-    }
-    let okCount = 0;
-    for (const it of queue) {
-      if (it.status === "done") {
-        okCount++;
-        continue;
-      }
-      try {
-        setProgress(it.id, { status: "uploading", progress: 0 });
-        const { url } = await getUploadUrl(mod, ver, it.file.name, idToken);
-        await uploadWithProgress(url, it.file, (p) => setProgress(it.id, { progress: p }));
-        setProgress(it.id, { status: "done", progress: 100 });
-        okCount++;
-      } catch {
-        setProgress(it.id, { status: "error" });
-      }
-    }
-    setBusy(false);
-    if (okCount > 0) {
-      toast.success(`Uploaded ${okCount} file(s) to ${mod}/${ver}`);
+    try {
+      setProgress(it.id, { status: "uploading", progress: 0, error: "" });
+      const result = await uploadFileToHub(mod, it.file, ver, idToken, (p) =>
+        setProgress(it.id, { progress: p }),
+      );
+      setProgress(it.id, { status: "done", progress: 100 });
+      toast.success(`Uploaded ${result.fileName || it.file.name} to ${result.module || mod}/${result.version || ver}`);
       onUploaded?.();
+      onOpenChange(false);
+    } catch (err) {
+      const message = err?.message || "Upload failed";
+      setProgress(it.id, { status: "error", error: message });
+      toast.error(message);
+    } finally {
+      setBusy(false);
     }
-    if (okCount === queue.length) onOpenChange(false);
-    else toast.error(`${queue.length - okCount} file(s) failed`);
   };
-
   const targetLabel = `${sanitizeSegment(module) || "<module>"}/${sanitizeSegment(version) || "<version>"}/`;
 
   return (
@@ -289,9 +262,9 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
             {newModuleMode ? "Create Module" : "Upload Artifacts"}
           </DialogTitle>
           <DialogDescription className="font-sans text-xs text-muted-foreground">
-            {newModuleMode ? "Choose a module name and upload files to " : "Admin only. Files upload to "}
+            {newModuleMode ? "Choose a module name and upload files to " : "Admin only. The file is sent to VerticeHub as "}
             <span className="font-mono text-slate-200">{targetLabel}</span>
-            {newModuleMode ? " in the S3 bucket to create it." : " in the S3 bucket."}
+            {newModuleMode ? " to create it." : "."}
           </DialogDescription>
         </DialogHeader>
 
@@ -357,33 +330,10 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
             )}
           </div>
 
-          {/* Version notes -> README.md (overridden by an uploaded README.md file) */}
-          <div className="space-y-1.5">
-            <Label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-              Version notes (saved as README.md)
-            </Label>
-            <Textarea
-              data-testid="upload-version-notes"
-              value={summary}
-              onChange={(e) => setSummary(e.target.value)}
-              disabled={hasReadmeFile}
-              required={!hasReadmeFile}
-              aria-required={!hasReadmeFile}
-              placeholder="Write anything about this version — changes, highlights, instructions… (Markdown supported)"
-              rows={3}
-              className="border-border bg-background/60 font-sans text-sm text-slate-200 disabled:opacity-50"
-            />
-            {hasReadmeFile && (
-              <p data-testid="readme-file-override-note" className="font-mono text-[10px] text-amber-300">
-                A README.md file is included in your upload — it will be used instead of these notes.
-              </p>
-            )}
-          </div>
-
           {/* Version (free text) */}
           <div className="space-y-1.5">
             <Label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-              Version (from the first .exe when available; editable)
+              Version (read from the .exe; optional, must match it)
             </Label>
             <Input
               data-testid="upload-version-input"
@@ -433,13 +383,12 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
             >
               <FileUp className={`h-6 w-6 ${dragging ? "text-primary" : "text-primary/80"}`} />
               <span className="font-mono text-xs text-slate-300">
-                {dragging ? "Drop files here" : "Drag & drop or click to choose file(s)"}
+                {dragging ? "Drop file here" : "Drag & drop or click to choose a .exe file"}
               </span>
               <input
                 id="upload-file-input"
                 data-testid="upload-file-input"
                 type="file"
-                multiple
                 className="hidden"
                 onChange={(e) => {
                   addFiles(e.target.files);
@@ -491,7 +440,7 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
                       </div>
                     )}
                     {it.status === "error" && (
-                      <div className="mt-1 font-mono text-[10px] text-destructive">Upload failed — retry</div>
+                      <div data-testid="upload-error" className="mt-1 font-mono text-[10px] text-destructive">{it.error || "Upload failed"}</div>
                     )}
                   </div>
                 ))}
@@ -511,10 +460,13 @@ export const UploadModal = ({ open, onOpenChange, modules, defaultModule, create
             className="w-full gap-2 bg-primary font-mono text-xs font-semibold text-primary-foreground hover:bg-primary/90 active:scale-[0.98]"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UploadCloud className="h-4 w-4" />}
-            {busy ? "UPLOADING…" : `UPLOAD ${items.length || ""}`.trim()}
+            {busy ? "UPLOADING…" : "UPLOAD"}
           </Button>
         </div>
       </DialogContent>
     </Dialog>
   );
 };
+
+
+

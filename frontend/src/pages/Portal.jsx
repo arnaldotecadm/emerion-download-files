@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+﻿import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { AlertTriangle, Boxes, ChevronRight, FolderPlus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -23,25 +23,16 @@ import { useAuth } from "react-oidc-context";
 import { cognitoSignOut } from "@/auth";
 import { getStatus, getModules, getModule, getDownloadUrl, getFileText, deleteKey, deleteVersion } from "@/lib/api";
 
-const triggerBrowserDownload = (url) => {
+const triggerBrowserDownload = (url, name) => {
   const a = document.createElement("a");
   a.href = url;
   a.rel = "noopener";
+  if (name) a.download = name;
   a.style.display = "none";
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
 };
-
-const saveUrlToHandle = async (url, fileHandle) => {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Download failed with status ${response.status}`);
-  const writable = await fileHandle.createWritable();
-  await writable.write(await response.blob());
-  await writable.close();
-};
-
-const isPickerCancelled = (error) => error?.name === "AbortError";
 
 const getIdTokenClaims = (idToken) => {
   if (!idToken) return null;
@@ -57,10 +48,6 @@ const getIdTokenClaims = (idToken) => {
 };
 
 export default function Portal() {
-  const supportsSaveFilePicker =
-    typeof window !== "undefined" && typeof window.showSaveFilePicker === "function";
-  const supportsDirectoryPicker =
-    typeof window !== "undefined" && typeof window.showDirectoryPicker === "function";
   const auth = useAuth();
   const idToken = auth.isAuthenticated ? auth.user?.id_token : undefined;
   const profile = auth.user?.profile;
@@ -101,7 +88,7 @@ export default function Portal() {
     isRefresh ? setRefreshing(true) : setLoading(true);
     setError(null);
     try {
-      const [st, mods] = await Promise.all([getStatus(), getModules()]);
+      const [st, mods] = await Promise.all([getStatus(idToken), getModules(idToken)]);
       setStatus(st);
       setModules(mods);
       if (mods.length > 0) {
@@ -113,7 +100,7 @@ export default function Portal() {
         setDetail(null);
       }
     } catch (e) {
-      setError(e?.message || "Unable to load public S3 releases.");
+      setError(e?.message || "Unable to load releases from VerticeHub.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -156,7 +143,7 @@ export default function Portal() {
     setSelectedVersion(version);
     setFilesLoading(true);
     try {
-      const d = await getModule(detail.module, version);
+      const d = await getModule(detail.module, version, idToken);
       setDetail(d);
     } catch {
       toast.error("Failed to load version files");
@@ -168,22 +155,13 @@ export default function Portal() {
   const download = async (file) => {
     setDownloadingKey(file.key);
     try {
-      const fileHandlePromise = supportsSaveFilePicker
-        ? window.showSaveFilePicker({ suggestedName: file.name })
-        : null;
-      const fileHandle = fileHandlePromise ? await fileHandlePromise : null;
       const link = await getDownloadUrl(file.key);
-      if (fileHandle) {
-        await saveUrlToHandle(link.url, fileHandle);
-        toast.success(`Saved ${file.name}`);
-        return;
-      }
-      triggerBrowserDownload(link.url);
+      triggerBrowserDownload(link.url, file.name);
       setModalLink(link);
       setModalOpen(true);
       toast.success(`Download link generated for ${file.name}`);
-    } catch (error) {
-      if (!isPickerCancelled(error)) toast.error(`Could not download ${file.name}`);
+    } catch {
+      toast.error(`Could not download ${file.name}`);
     } finally {
       setDownloadingKey(null);
     }
@@ -193,44 +171,20 @@ export default function Portal() {
     if (!detail?.files?.length) return;
     setDownloadingAll(true);
     try {
-      const directoryHandlePromise = supportsDirectoryPicker
-        ? window.showDirectoryPicker({ mode: "readwrite" })
-        : null;
-      const directoryHandle = directoryHandlePromise ? await directoryHandlePromise : null;
-      if (directoryHandle) {
-        let savedCount = 0;
-        const failedFiles = [];
-        for (const file of detail.files) {
-          try {
-            const link = await getDownloadUrl(file.key);
-            const fileHandle = await directoryHandle.getFileHandle(file.name, { create: true });
-            await saveUrlToHandle(link.url, fileHandle);
-            savedCount += 1;
-          } catch {
-            failedFiles.push(file.name);
-          }
-        }
-        if (savedCount > 0) toast.success(`Saved ${savedCount} artifact(s) to the selected folder`);
-        if (failedFiles.length > 0) toast.error(`Could not save: ${failedFiles.join(", ")}`);
-        return;
-      }
       for (const file of detail.files) {
         try {
           const link = await getDownloadUrl(file.key);
-          triggerBrowserDownload(link.url);
+          triggerBrowserDownload(link.url, file.name);
           await new Promise((r) => setTimeout(r, 700));
         } catch {
           toast.error(`Skipped ${file.name}`);
         }
       }
       toast.success(`Started download of ${detail.files.length} artifacts`);
-    } catch (error) {
-      if (!isPickerCancelled(error)) toast.error("Could not start downloads");
     } finally {
       setDownloadingAll(false);
     }
   };
-
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -279,7 +233,7 @@ export default function Portal() {
             <div className="mx-auto grid h-14 w-14 place-items-center rounded-full border border-destructive/40 bg-destructive/10 text-destructive">
               <AlertTriangle className="h-6 w-6" />
             </div>
-            <h2 className="mt-4 font-mono text-lg font-semibold text-slate-100">S3 Connection Error</h2>
+            <h2 className="mt-4 font-mono text-lg font-semibold text-slate-100">VerticeHub Connection Error</h2>
             <p className="mt-2 font-sans text-sm text-muted-foreground">{error}</p>
             <Button
               data-testid="retry-fetch-s3-button"
@@ -345,7 +299,7 @@ export default function Portal() {
                     })}
                 {!loading && !modules.length && (
                   <div className="rounded-lg border border-border bg-card p-4 font-sans text-xs text-muted-foreground">
-                    No modules found in the bucket.
+                    No modules found.
                   </div>
                 )}
               </div>
@@ -369,7 +323,6 @@ export default function Portal() {
                     onVersionChange={changeVersion}
                     onDownloadAll={downloadAll}
                     downloadingAll={downloadingAll}
-                    canChooseDownloadFolder={supportsDirectoryPicker}
                     isAdmin={isAdmin && auth.isAuthenticated}
                     onUpload={() => {
                       setCreateModuleOnOpen(false);
@@ -385,7 +338,6 @@ export default function Portal() {
                     setSearch={setSearch}
                     onDownload={download}
                     downloadingKey={downloadingKey}
-                    canChooseDownloadLocation={supportsSaveFilePicker}
                     isAdmin={isAdmin && auth.isAuthenticated}
                     onDelete={(file) => setDeleteTarget({ type: "file", file })}
                     deletingKey={deleting && deleteTarget?.type === "file" ? deleteTarget.file.key : null}
@@ -444,3 +396,9 @@ export default function Portal() {
     </div>
   );
 }
+
+
+
+
+
+

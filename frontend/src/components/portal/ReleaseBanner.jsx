@@ -1,4 +1,4 @@
-import { motion } from "framer-motion";
+﻿import { motion } from "framer-motion";
 import { Calendar, FolderGit2, HardDrive, Files, DownloadCloud, Upload, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,7 +26,7 @@ const Stat = ({ icon: Icon, label, value, testId }) => (
   </div>
 );
 
-export const ReleaseBanner = ({ module, selectedVersion, onVersionChange, onDownloadAll, downloadingAll, canChooseDownloadFolder, isAdmin, onUpload, onDeleteVersion }) => {
+export const ReleaseBanner = ({ module, selectedVersion, onVersionChange, onDownloadAll, downloadingAll, isAdmin, onUpload, onDeleteVersion }) => {
   if (!module) return null;
   const hasFiles = module.file_count > 0;
   const isLatestVersion =
@@ -111,7 +111,7 @@ export const ReleaseBanner = ({ module, selectedVersion, onVersionChange, onDown
                   className="gap-2 bg-primary font-mono text-xs font-semibold text-primary-foreground hover:bg-primary/90 active:scale-[0.98]"
                 >
                   <DownloadCloud className="h-4 w-4" />
-                  {downloadingAll ? "PREPARING…" : canChooseDownloadFolder ? "CHOOSE FOLDER & DOWNLOAD" : "DOWNLOAD ALL"}
+                  {downloadingAll ? "PREPARING…" : "DOWNLOAD ALL"}
                 </Button>
                 {selectedVersion && hasFiles && (
                   <Button
@@ -134,7 +134,7 @@ export const ReleaseBanner = ({ module, selectedVersion, onVersionChange, onDown
                 className="gap-2 bg-primary font-mono text-xs font-semibold text-primary-foreground hover:bg-primary/90 active:scale-[0.98]"
               >
                 <DownloadCloud className="h-4 w-4" />
-                {downloadingAll ? "PREPARING…" : canChooseDownloadFolder ? "CHOOSE FOLDER & DOWNLOAD" : "DOWNLOAD ALL"}
+                {downloadingAll ? "PREPARING…" : "DOWNLOAD ALL"}
               </Button>
             )}
           </div>
@@ -149,3 +149,4 @@ export const ReleaseBanner = ({ module, selectedVersion, onVersionChange, onDown
     </motion.div>
   );
 };
+
