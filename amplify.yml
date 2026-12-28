@@ -9,14 +9,14 @@ frontend:
   phases:
     preBuild:
       commands:
-        - cd frontend && yarn install --frozen-lockfile
+        - yarn install --frozen-lockfile
     build:
       commands:
-        - cd frontend && yarn build
+        - yarn build
   artifacts:
     baseDirectory: frontend/build
     files:
       - '**/*'
   cache:
     paths:
-      - frontend/node_modules/**/*
+      - node_modules/**/*
