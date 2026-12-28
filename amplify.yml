@@ -3,20 +3,20 @@ backend:
   phases:
     build:
       commands:
-        - yarn install --frozen-lockfile
-        - yarn deploy:backend --branch $AWS_BRANCH --app-id $AWS_APP_ID
+        - cd frontend && yarn install --frozen-lockfile
+        - cd frontend && yarn deploy:backend --branch $AWS_BRANCH --app-id $AWS_APP_ID
 frontend:
   phases:
     preBuild:
       commands:
-        - yarn install --frozen-lockfile
+        - cd frontend && yarn install --frozen-lockfile
     build:
       commands:
-        - yarn build
+        - cd frontend && yarn build
   artifacts:
-    baseDirectory: build
+    baseDirectory: frontend/build
     files:
       - '**/*'
   cache:
     paths:
-      - node_modules/**/*
+      - frontend/node_modules/**/*
