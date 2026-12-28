@@ -121,7 +121,7 @@ export default function Portal() {
     }
     let active = true;
     setReadmeLoading(true);
-    getFileText(readme.key)
+    getFileText(readme.key, idToken)
       .then((t) => active && setReadmeText(t))
       .catch(() => active && setReadmeText(null))
       .finally(() => active && setReadmeLoading(false));
@@ -155,7 +155,7 @@ export default function Portal() {
   const download = async (file) => {
     setDownloadingKey(file.key);
     try {
-      const link = await getDownloadUrl(file.key);
+      const link = await getDownloadUrl(file.key, idToken);
       triggerBrowserDownload(link.url, file.name);
       setModalLink(link);
       setModalOpen(true);
@@ -173,7 +173,7 @@ export default function Portal() {
     try {
       for (const file of detail.files) {
         try {
-          const link = await getDownloadUrl(file.key);
+          const link = await getDownloadUrl(file.key, idToken);
           triggerBrowserDownload(link.url, file.name);
           await new Promise((r) => setTimeout(r, 700));
         } catch {

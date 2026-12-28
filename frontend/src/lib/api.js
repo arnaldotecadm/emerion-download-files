@@ -1,4 +1,4 @@
-﻿import { S3Client, ListObjectsV2Command, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+﻿import { S3Client, ListObjectsV2Command, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { fromCognitoIdentityPool } from "@aws-sdk/credential-providers";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -200,6 +200,21 @@ export const getUploadUrl = async (module, version, filename, idToken) => {
   return { url, key };
 };
 
+export const getDownloadUrl = async (key, idToken) => {
+  const filename = key.split("/").pop();
+  const s3 = getS3(idToken);
+  const url = await getSignedUrl(
+    s3,
+    new GetObjectCommand({
+      Bucket: BUCKET,
+      Key: key,
+      ResponseContentDisposition: `attachment; filename="${filename}"`,
+    }),
+    { expiresIn: PRESIGN_EXPIRY },
+  );
+  return { key, name: filename, url, expires_in: PRESIGN_EXPIRY };
+};
+
 // Raw XHR PUT so we get real upload progress events in the browser.
 export const uploadWithProgress = (url, file, onProgress) =>
   new Promise((resolve, reject) => {
@@ -256,8 +271,9 @@ export const uploadFileToHub = (module, file, version, idToken, onProgress) =>
     xhr.send(form);
   });
 
-export const getFileText = async (key) => {
-  const response = await fetch(publicObjectUrl(key));
+export const getFileText = async (key, idToken) => {
+  const link = await getDownloadUrl(key, idToken);
+  const response = await fetch(link.url);
   if (!response.ok) throw new Error(`S3 GetObject failed (${response.status})`);
   return response.text();
 };
