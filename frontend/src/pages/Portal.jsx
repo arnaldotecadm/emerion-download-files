@@ -1,38 +1,15 @@
-﻿import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { AlertTriangle, Boxes, ChevronRight, FolderPlus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Header } from "@/components/portal/Header";
 import { ReleaseBanner } from "@/components/portal/ReleaseBanner";
 import { FileTable } from "@/components/portal/FileTable";
-import { ReadmeNotes } from "@/components/portal/ReadmeNotes";
-import { PresignedModal } from "@/components/portal/PresignedModal";
 import { UploadModal } from "@/components/portal/UploadModal";
-import { useAuth } from "react-oidc-context";
-import { cognitoSignOut } from "@/auth";
-import { getStatus, getModules, getModule, getDownloadUrl, getFileText, deleteKey, deleteVersion } from "@/lib/api";
-
-const triggerBrowserDownload = (url, name) => {
-  const a = document.createElement("a");
-  a.href = url;
-  a.rel = "noopener";
-  if (name) a.download = name;
-  a.style.display = "none";
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-};
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/auth";
+import { getStatus, getModules, getModule, downloadVersionZip } from "@/lib/api";
 
 const getIdTokenClaims = (idToken) => {
   if (!idToken) return null;
@@ -49,6 +26,7 @@ const getIdTokenClaims = (idToken) => {
 
 export default function Portal() {
   const auth = useAuth();
+  const navigate = useNavigate();
   const idToken = auth.isAuthenticated ? auth.user?.id_token : undefined;
   const profile = auth.user?.profile;
   const tokenClaims = getIdTokenClaims(idToken);
@@ -64,8 +42,6 @@ export default function Portal() {
     : groupsClaim === "ADMIN";
   const [uploadOpen, setUploadOpen] = useState(false);
   const [createModuleOnOpen, setCreateModuleOnOpen] = useState(false);
-  const [readmeText, setReadmeText] = useState(null);
-  const [readmeLoading, setReadmeLoading] = useState(false);
 
   const [status, setStatus] = useState(null);
   const [modules, setModules] = useState([]);
@@ -79,10 +55,7 @@ export default function Portal() {
   const [error, setError] = useState(null);
 
   const [search, setSearch] = useState("");
-  const [downloadingKey, setDownloadingKey] = useState(null);
   const [downloadingAll, setDownloadingAll] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [modalLink, setModalLink] = useState(null);
 
   const loadAll = useCallback(async (isRefresh) => {
     isRefresh ? setRefreshing(true) : setLoading(true);
@@ -108,28 +81,12 @@ export default function Portal() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedName, idToken]);
 
+  // Load once the session is known, and again whenever the user signs in or out.
   useEffect(() => {
+    if (auth.isLoading) return;
     loadAll(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    const readme = (detail?.files || []).find((f) => f.name.toLowerCase() === "readme.md");
-    if (!readme) {
-      setReadmeText(null);
-      return;
-    }
-    let active = true;
-    setReadmeLoading(true);
-    getFileText(readme.key, idToken)
-      .then((t) => active && setReadmeText(t))
-      .catch(() => active && setReadmeText(null))
-      .finally(() => active && setReadmeLoading(false));
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail, idToken]);
+  }, [auth.isLoading, auth.isAuthenticated]);
 
   const selectModule = (mod) => {
     setSelectedName(mod.module);
@@ -152,59 +109,17 @@ export default function Portal() {
     }
   };
 
-  const download = async (file) => {
-    setDownloadingKey(file.key);
-    try {
-      const link = await getDownloadUrl(file.key, idToken);
-      triggerBrowserDownload(link.url, file.name);
-      setModalLink(link);
-      setModalOpen(true);
-      toast.success(`Download link generated for ${file.name}`);
-    } catch {
-      toast.error(`Could not download ${file.name}`);
-    } finally {
-      setDownloadingKey(null);
-    }
-  };
-
+  // Downloads the selected version as one ZIP through VerticeHub.
   const downloadAll = async () => {
-    if (!detail?.files?.length) return;
+    if (!detail?.files?.length || !selectedVersion) return;
     setDownloadingAll(true);
     try {
-      for (const file of detail.files) {
-        try {
-          const link = await getDownloadUrl(file.key, idToken);
-          triggerBrowserDownload(link.url, file.name);
-          await new Promise((r) => setTimeout(r, 700));
-        } catch {
-          toast.error(`Skipped ${file.name}`);
-        }
-      }
-      toast.success(`Started download of ${detail.files.length} artifacts`);
+      await downloadVersionZip(detail.module, selectedVersion, idToken);
+      toast.success(`Downloading ${detail.module} ${selectedVersion} (ZIP)`);
+    } catch (e) {
+      toast.error(e?.message || "Download failed");
     } finally {
       setDownloadingAll(false);
-    }
-  };
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleting, setDeleting] = useState(false);
-
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      if (deleteTarget.type === "file") {
-        await deleteKey(deleteTarget.file.key, idToken);
-        toast.success(`Deleted ${deleteTarget.file.name}`);
-      } else {
-        const r = await deleteVersion(detail.module, selectedVersion, idToken);
-        toast.success(`Deleted version ${selectedVersion} (${r.count} file(s))`);
-      }
-      setDeleteTarget(null);
-      await loadAll(true);
-    } catch {
-      toast.error("Delete failed — ensure you are signed in as ADMIN");
-    } finally {
-      setDeleting(false);
     }
   };
 
@@ -219,8 +134,11 @@ export default function Portal() {
           isLoading: auth.isLoading,
           displayName,
           email,
-          onSignIn: () => auth.signinRedirect(),
-          onSignOut: () => cognitoSignOut(auth),
+          onSignIn: () => navigate("/login"),
+          onSignOut: async () => {
+            await auth.signOut();
+            toast.success("Signed out");
+          },
         }}
       />
 
@@ -328,19 +246,12 @@ export default function Portal() {
                       setCreateModuleOnOpen(false);
                       setUploadOpen(true);
                     }}
-                    onDeleteVersion={() => setDeleteTarget({ type: "version" })}
                   />
-                  <ReadmeNotes content={readmeText} loading={readmeLoading} />
                   <FileTable
                     files={(detail?.files || []).filter((f) => f.name.toLowerCase() !== "readme.md")}
                     loading={filesLoading}
                     search={search}
                     setSearch={setSearch}
-                    onDownload={download}
-                    downloadingKey={downloadingKey}
-                    isAdmin={isAdmin && auth.isAuthenticated}
-                    onDelete={(file) => setDeleteTarget({ type: "file", file })}
-                    deletingKey={deleting && deleteTarget?.type === "file" ? deleteTarget.file.key : null}
                   />
                 </motion.div>
               )}
@@ -349,7 +260,6 @@ export default function Portal() {
         )}
       </main>
 
-      <PresignedModal open={modalOpen} onOpenChange={setModalOpen} link={modalLink} />
       <UploadModal
         open={uploadOpen}
         onOpenChange={(open) => {
@@ -365,40 +275,6 @@ export default function Portal() {
         onUploaded={() => loadAll(true)}
       />
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && !deleting && setDeleteTarget(null)}>
-        <AlertDialogContent data-testid="delete-confirm-dialog" className="border-border bg-popover/95 backdrop-blur-xl">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="font-mono text-slate-50">
-              {deleteTarget?.type === "file" ? "Delete file?" : "Delete entire version?"}
-            </AlertDialogTitle>
-            <AlertDialogDescription className="font-sans text-xs text-muted-foreground">
-              {deleteTarget?.type === "file"
-                ? `This permanently removes "${deleteTarget?.file?.name}" from S3. This cannot be undone.`
-                : `This permanently removes ALL files in ${detail?.module}/${selectedVersion}. This cannot be undone.`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel data-testid="delete-cancel" disabled={deleting}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              data-testid="delete-confirm"
-              onClick={(e) => {
-                e.preventDefault();
-                confirmDelete();
-              }}
-              disabled={deleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {deleting ? "Deleting…" : "Delete"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
-
-
-
-
-
-

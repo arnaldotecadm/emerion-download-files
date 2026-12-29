@@ -6,7 +6,7 @@ idp=boto3.client('cognito-idp',region_name=REGION,
  aws_access_key_id=os.environ['AWS_ACCESS_KEY_ID'],aws_secret_access_key=os.environ['AWS_SECRET_ACCESS_KEY'])
 
 ORIGINS=[
- 'https://aws-download-hub.preview.emergentagent.com/',
+ 'https://cognito-auth-fix-1--961nten8.preview.emergentagent.com/',
  'http://localhost:5173/',
  'http://localhost:3000/',
 ]
@@ -52,4 +52,4 @@ idp.admin_set_user_password(UserPoolId=USER_POOL,Username=USERNAME,Password=PASS
 idp.admin_add_user_to_group(UserPoolId=USER_POOL,Username=USERNAME,GroupName='ADMIN')
 print('TEST_USERNAME='+USERNAME)
 print('TEST_PASSWORD='+PASSWORD)
-print('HOSTED_UI=https://eu-north-1ntdqlsmut.auth.eu-north-1.amazoncognito.com/login?client_id=%s&response_type=code&scope=email+openid+phone&redirect_uri=%s'%(CLIENT_ID,'https://aws-download-hub.preview.emergentagent.com/'))
+print('HOSTED_UI=https://eu-north-1ntdqlsmut.auth.eu-north-1.amazoncognito.com/login?client_id=%s&response_type=code&scope=email+openid+phone&redirect_uri=%s'%(CLIENT_ID,'https://cognito-auth-fix-1--961nten8.preview.emergentagent.com/'))

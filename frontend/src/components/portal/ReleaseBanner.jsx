@@ -1,4 +1,4 @@
-﻿import { motion } from "framer-motion";
+import { motion } from "framer-motion";
 import { Calendar, FolderGit2, HardDrive, Files, DownloadCloud, Upload, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -111,9 +111,9 @@ export const ReleaseBanner = ({ module, selectedVersion, onVersionChange, onDown
                   className="gap-2 bg-primary font-mono text-xs font-semibold text-primary-foreground hover:bg-primary/90 active:scale-[0.98]"
                 >
                   <DownloadCloud className="h-4 w-4" />
-                  {downloadingAll ? "PREPARING…" : "DOWNLOAD ALL"}
+                  {downloadingAll ? "PREPARING ZIP…" : "DOWNLOAD ZIP"}
                 </Button>
-                {selectedVersion && hasFiles && (
+                {onDeleteVersion && selectedVersion && hasFiles && (
                   <Button
                     data-testid="delete-version-button"
                     onClick={onDeleteVersion}
@@ -134,7 +134,7 @@ export const ReleaseBanner = ({ module, selectedVersion, onVersionChange, onDown
                 className="gap-2 bg-primary font-mono text-xs font-semibold text-primary-foreground hover:bg-primary/90 active:scale-[0.98]"
               >
                 <DownloadCloud className="h-4 w-4" />
-                {downloadingAll ? "PREPARING…" : "DOWNLOAD ALL"}
+                {downloadingAll ? "PREPARING ZIP…" : "DOWNLOAD ZIP"}
               </Button>
             )}
           </div>

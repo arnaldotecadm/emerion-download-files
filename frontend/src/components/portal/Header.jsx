@@ -1,4 +1,4 @@
-﻿import { motion } from "framer-motion";
+import { motion } from "framer-motion";
 import { Database, RefreshCw, ShieldCheck, Boxes, LogIn, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -58,7 +58,7 @@ export const Header = ({ status, onRefresh, refreshing, auth }) => {
             className="hidden lg:inline-flex gap-1.5 border-border bg-secondary/40 px-2.5 py-1 font-mono text-[11px] text-slate-300"
           >
             <ShieldCheck className="h-3 w-3 text-amber-400" />
-            15 MIN LINKS
+            SECURE API
           </Badge>
 
           {auth?.isAuthenticated ? (

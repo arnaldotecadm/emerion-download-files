@@ -1,4 +1,4 @@
-﻿import { motion } from "framer-motion";
+import { motion } from "framer-motion";
 import {
   FileArchive,
   FileCog,
@@ -152,7 +152,7 @@ export const FileTable = ({
                     {fmtDate(f.last_modified)}
                   </div>
                   <div className="col-span-1 flex items-center gap-1.5 sm:justify-end">
-                    {isAdmin && (
+                    {isAdmin && onDelete && (
                       <Button
                         data-testid={`delete-file-button-${f.name}`}
                         onClick={() => onDelete(f)}

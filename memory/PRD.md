@@ -49,3 +49,11 @@ A React app (deployed on AWS) that reads the latest version of a folder in S3, l
 - New module creation from upload dialog; optional summary saved as `README.md` inside `module/version/` (no DB, not editable).
 - All verified in-browser end-to-end (create module+README, overwrite warning, delete file, delete version). Test data cleaned from bucket.
 - Optional auth layer if access must be restricted.
+
+## New Cognito pool + custom login page, API-only file access (2026-12-29)
+- Cognito config now matches AWS sample: authority `https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_uXmNSPq2g`, client `1e1du5qkrgdshg0ho6ni0irkh9`, scope `aws.cognito.signin.user.admin email openid phone profile`, redirect_uri = current origin (http://localhost:4173 under vite preview). Lives in `src/auth.js` (`cognitoAuthConfig`), passed as `<AuthProvider {...cognitoAuthConfig}>` in index.js.
+- `AuthProvider`/`useAuth` in `src/auth.js` now backed by Amplify Auth (aws-amplify v6, SRP) instead of react-oidc-context hosted UI. Same shape: isLoading, isAuthenticated, user.{id_token, access_token, profile}, signOut, refresh. Auto-renews id token before expiry.
+- New `/login` page (`src/pages/Login.jsx`): sign in, create account (+ email code verify, resend), forgot/reset password, new-password-required challenge. Guests can still browse `/`.
+- `src/lib/api.js`: removed all direct S3 / Identity Pool code. Everything goes through VerticeHub (`REACT_APP_VERTICEHUB_URL`, Bearer id_token): tree, latest-versions, version files, version ZIP download, upload.
+- Removed (no API endpoint yet): per-file delete, delete version, README release-notes view, presigned-link modal. "Download all" = version ZIP.
+- Old `releasevault-admin@emerion.test` test user belonged to the OLD pool; no test user exists in the new pool.

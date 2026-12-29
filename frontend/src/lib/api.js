@@ -1,34 +1,5 @@
-﻿import { S3Client, ListObjectsV2Command, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
-import { fromCognitoIdentityPool } from "@aws-sdk/credential-providers";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-
-const REGION = process.env.REACT_APP_AWS_REGION;
-const BUCKET = process.env.REACT_APP_S3_BUCKET;
-const IDENTITY_POOL_ID = process.env.REACT_APP_COGNITO_IDENTITY_POOL_ID;
-const USER_POOL_ID = process.env.REACT_APP_COGNITO_USER_POOL_ID;
+// All file access goes through the VerticeHub API; the app never talks to S3 directly.
 const BASE_PREFIX = "";
-const PRESIGN_EXPIRY = 900;
-const LOGIN_KEY = `cognito-idp.${REGION}.amazonaws.com/${USER_POOL_ID}`;
-
-let _client = null;
-let _clientKey = null;
-
-const getS3 = (idToken) => {
-  const key = idToken || "guest";
-  if (_client && _clientKey === key) return _client;
-  _client = new S3Client({
-    region: REGION,
-    requestChecksumCalculation: "WHEN_REQUIRED",
-    responseChecksumValidation: "WHEN_REQUIRED",
-    credentials: fromCognitoIdentityPool({
-      identityPoolId: IDENTITY_POOL_ID,
-      ...(idToken ? { logins: { [LOGIN_KEY]: idToken } } : {}),
-      clientConfig: { region: REGION },
-    }),
-  });
-  _clientKey = key;
-  return _client;
-};
 
 const versionSortKey = (version) => {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
@@ -170,69 +141,6 @@ export const downloadVersionZip = async (module, version, idToken) => {
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 };
-export const uploadFiles = async (module, version, files, idToken) => {
-  const s3 = getS3(idToken);
-  const uploaded = [];
-  for (const f of files) {
-    const safe = f.name.replace(/[/\\]/g, "_");
-    const key = `${BASE_PREFIX}${module}/${version}/${safe}`;
-    const body = new Uint8Array(await f.arrayBuffer());
-    await s3.send(
-      new PutObjectCommand({
-        Bucket: BUCKET,
-        Key: key,
-        Body: body,
-        ContentType: f.type || "application/octet-stream",
-      })
-    );
-    uploaded.push(key);
-  }
-  return { uploaded, count: uploaded.length, module, version };
-};
-
-export const getUploadUrl = async (module, version, filename, idToken) => {
-  const s3 = getS3(idToken);
-  const safe = filename.replace(/[/\\]/g, "_");
-  const key = `${BASE_PREFIX}${module}/${version}/${safe}`;
-  const url = await getSignedUrl(s3, new PutObjectCommand({ Bucket: BUCKET, Key: key }), {
-    expiresIn: PRESIGN_EXPIRY,
-  });
-  return { url, key };
-};
-
-export const getDownloadUrl = async (key, idToken) => {
-  const filename = key.split("/").pop();
-  const s3 = getS3(idToken);
-  const url = await getSignedUrl(
-    s3,
-    new GetObjectCommand({
-      Bucket: BUCKET,
-      Key: key,
-      ResponseContentDisposition: `attachment; filename="${filename}"`,
-    }),
-    { expiresIn: PRESIGN_EXPIRY },
-  );
-  return { key, name: filename, url, expires_in: PRESIGN_EXPIRY };
-};
-
-// Raw XHR PUT so we get real upload progress events in the browser.
-export const uploadWithProgress = (url, file, onProgress) =>
-  new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url);
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
-    };
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300
-        ? resolve()
-        : reject(new Error(`HTTP ${xhr.status}`));
-    xhr.onerror = () => reject(new Error("Network error"));
-    xhr.send(file);
-  });
-
-
-
 const hubErrorMessage = (xhr) => {
   try {
     const body = JSON.parse(xhr.responseText);
@@ -271,32 +179,6 @@ export const uploadFileToHub = (module, file, version, idToken, onProgress) =>
     xhr.send(form);
   });
 
-export const getFileText = async (key, idToken) => {
-  const link = await getDownloadUrl(key, idToken);
-  const response = await fetch(link.url);
-  if (!response.ok) throw new Error(`S3 GetObject failed (${response.status})`);
-  return response.text();
-};
-
-export const deleteKey = async (key, idToken) => {
-  await getS3(idToken).send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }));
-  return { key };
-};
-
-export const deleteVersion = async (module, version, idToken) => {
-  const s3 = getS3(idToken);
-  const prefix = `${BASE_PREFIX}${module}/${version}/`;
-  let token;
-  const keys = [];
-  do {
-    const r = await s3.send(new ListObjectsV2Command({ Bucket: BUCKET, Prefix: prefix, ContinuationToken: token }));
-    (r.Contents || []).forEach((o) => keys.push(o.Key));
-    token = r.IsTruncated ? r.NextContinuationToken : undefined;
-  } while (token);
-  for (const k of keys) await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: k }));
-  return { count: keys.length };
-};
-
 export const formatBytes = (bytes) => {
   if (!bytes || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -312,8 +194,4 @@ export const fileCategory = (name) => {
   if (["sha256", "md5", "sig", "asc", "sum"].includes(ext)) return "checksums";
   return "docs";
 };
-
-
-
-
 
