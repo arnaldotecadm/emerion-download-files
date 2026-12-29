@@ -101,3 +101,57 @@
 #====================================================================================================
 # Testing Data - Main Agent and testing sub agent both should log testing data below this section
 #====================================================================================================
+user_problem_statement: "Use the user's Cognito user pool eu-north-1_uXmNSPq2g, app client 1e1du5qkrgdshg0ho6ni0irkh9 and identity pool eu-north-1:07930b0c-af20-4c4f-a353-9827739aeccc. Custom /login page (sign in + create account). Files only via VerticeHub API (no direct S3)."
+
+frontend:
+  - task: "Cognito config uses new user pool + identity pool"
+    implemented: true
+    working: true
+    file: "frontend/src/auth.js"
+    stuck_count: 1
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: false
+          agent: "user"
+          comment: "User reported app was not using the expected user pool and identity pool."
+        - working: "NA"
+          agent: "main"
+          comment: "auth.js now configures Amplify with userPoolId eu-north-1_uXmNSPq2g, client 1e1du5qkrgdshg0ho6ni0irkh9, identityPoolId eu-north-1:07930b0c-af20-4c4f-a353-9827739aeccc (guest access on). Login page footer shows these IDs + current identity id."
+        - working: true
+          agent: "testing"
+          comment: "Verified via network capture: only IdentityPoolId eu-north-1:07930b0c-... (GetId/GetCredentialsForIdentity), ClientId 1e1du5qkrgdshg0ho6ni0irkh9 (InitiateAuth). No old IDs, no S3 requests. Footer shows 3 IDs + identity eu-north-1:..."
+  - task: "Custom login page /login (sign in, create account, forgot password)"
+    implemented: true
+    working: true
+    file: "frontend/src/pages/Login.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: "Amplify Auth SRP against the user's pool. No test account exists in the pool."
+        - working: true
+          agent: "testing"
+          comment: "Sign-in button -> /login; fake login hits cognito-idp InitiateAuth (USER_SRP_AUTH) + RespondToAuthChallenge, shows 'Incorrect username or password.'; tabs, password chips, mismatch msg (no Cognito call), forgot/back, back-to-releases all OK. DOWNLOAD ZIP -> GET vertice-hub-api .../files/ECobranca/0.0.0.1/download, zip downloaded."
+
+metadata:
+  created_by: "main_agent"
+  version: "1.0"
+  test_sequence: 1
+  run_ui: true
+
+test_plan:
+  current_focus:
+    - "Cognito config uses new user pool + identity pool"
+    - "Custom login page /login (sign in, create account, forgot password)"
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+agent_communication:
+    - agent: "main"
+      message: "Verify via network requests that only the new pool IDs are used. No real credentials available; do not create real Cognito accounts."
+    - agent: "testing"
+      message: "All checks pass. Note: /app/frontend/.env still contains old REACT_APP_COGNITO_* / S3 values but they are unused by src (auth.js hardcodes new IDs) - harmless, could be cleaned up."

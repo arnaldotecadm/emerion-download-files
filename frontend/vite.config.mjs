@@ -141,6 +141,7 @@ export default defineConfig(async ({ mode, command }) => {
         "@tanstack/react-query",
         "aws-amplify",
         "aws-amplify/auth",
+        "aws-amplify/auth/cognito",
         "aws-amplify/utils",
         "axios",
         "class-variance-authority",

@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useAuth } from "@/auth";
+import { useAuth, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, COGNITO_IDENTITY_POOL_ID } from "@/auth";
 
 const PASSWORD_RULES = [
   { test: (p) => p.length >= 8, label: "8+ characters" },
@@ -459,6 +459,23 @@ export default function Login() {
               {submit("SAVE PASSWORD", KeyRound, "new-password-submit-button")}
             </form>
           )}
+          <div data-testid="cognito-pool-info" className="mt-6 space-y-0.5 border-t border-border pt-4 font-mono text-[10px] leading-relaxed text-muted-foreground">
+            <div>
+              User pool: <span data-testid="cognito-user-pool-id" className="text-slate-300">{COGNITO_USER_POOL_ID}</span>
+            </div>
+            <div>
+              App client: <span data-testid="cognito-client-id" className="text-slate-300">{COGNITO_CLIENT_ID}</span>
+            </div>
+            <div>
+              Identity pool: <span data-testid="cognito-identity-pool-id" className="text-slate-300">{COGNITO_IDENTITY_POOL_ID}</span>
+            </div>
+            <div>
+              Identity:{" "}
+              <span data-testid="cognito-identity-status" className={auth.identityId ? "text-emerald-400" : "text-amber-400"}>
+                {auth.identityId || (auth.identityError ? `unavailable (${auth.identityError})` : "…")}
+              </span>
+            </div>
+          </div>
         </motion.div>
       </main>
     </div>

@@ -57,3 +57,7 @@ A React app (deployed on AWS) that reads the latest version of a folder in S3, l
 - `src/lib/api.js`: removed all direct S3 / Identity Pool code. Everything goes through VerticeHub (`REACT_APP_VERTICEHUB_URL`, Bearer id_token): tree, latest-versions, version files, version ZIP download, upload.
 - Removed (no API endpoint yet): per-file delete, delete version, README release-notes view, presigned-link modal. "Download all" = version ZIP.
 - Old `releasevault-admin@emerion.test` test user belonged to the OLD pool; no test user exists in the new pool.
+
+## Fix: correct user pool + identity pool (2026-12-29)
+- auth.js constants: user pool eu-north-1_uXmNSPq2g, client 1e1du5qkrgdshg0ho6ni0irkh9, identity pool eu-north-1:07930b0c-af20-4c4f-a353-9827739aeccc (allowGuestAccess). Tokens via cognitoUserPoolsTokenProvider; identity creds via fetchAuthSession (errors don't sign user out). useAuth exposes identityId/credentials/identityError. Login footer shows IDs.
+- Verified by testing agent: only new IDs in network traffic, no S3 requests. Old REACT_APP_COGNITO_* in frontend/.env unused.

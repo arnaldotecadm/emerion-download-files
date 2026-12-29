@@ -1,15 +1,22 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Amplify } from "aws-amplify";
 import { fetchAuthSession, signOut as amplifySignOut } from "aws-amplify/auth";
+import { cognitoUserPoolsTokenProvider } from "aws-amplify/auth/cognito";
 import { Hub } from "aws-amplify/utils";
 
 const origin = window.location.origin;
 
-// Cognito settings, same shape as the AWS console sample (react-oidc-context).
-// redirect_uri follows the address the app runs on: http://localhost:4173 under `vite preview`.
+// Cognito settings as given by the AWS console (react-oidc-context sample).
+export const COGNITO_REGION = "eu-north-1";
+export const COGNITO_USER_POOL_ID = "eu-north-1_uXmNSPq2g";
+export const COGNITO_CLIENT_ID = "1e1du5qkrgdshg0ho6ni0irkh9";
+export const COGNITO_IDENTITY_POOL_ID = "eu-north-1:07930b0c-af20-4c4f-a353-9827739aeccc";
+
+// redirect_uri follows the address the app runs on (http://localhost:3000 under `yarn start`).
 export const cognitoAuthConfig = {
-  authority: "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_uXmNSPq2g",
-  client_id: "1e1du5qkrgdshg0ho6ni0irkh9",
+  authority: `https://cognito-idp.${COGNITO_REGION}.amazonaws.com/${COGNITO_USER_POOL_ID}`,
+  client_id: COGNITO_CLIENT_ID,
+  identity_pool_id: COGNITO_IDENTITY_POOL_ID,
   redirect_uri: origin,
   response_type: "code",
   scope: "aws.cognito.signin.user.admin email openid phone profile",
@@ -21,8 +28,8 @@ const parseAuthority = (authority) => {
 };
 
 let configuredFor = null;
-const configureAmplify = ({ authority, client_id }) => {
-  const key = `${authority}|${client_id}`;
+const configureAmplify = ({ authority, client_id, identity_pool_id }) => {
+  const key = `${authority}|${client_id}|${identity_pool_id}`;
   if (configuredFor === key) return;
   const { userPoolId } = parseAuthority(authority);
   Amplify.configure({
@@ -30,6 +37,8 @@ const configureAmplify = ({ authority, client_id }) => {
       Cognito: {
         userPoolId,
         userPoolClientId: client_id,
+        identityPoolId: identity_pool_id,
+        allowGuestAccess: true,
         signUpVerificationMethod: "code",
         loginWith: { email: true },
       },
@@ -38,7 +47,19 @@ const configureAmplify = ({ authority, client_id }) => {
   configuredFor = key;
 };
 
-const SIGNED_OUT = { isLoading: false, isAuthenticated: false, user: null };
+// Temporary AWS credentials + identity id from the Identity Pool (guest or signed-in).
+// Kept separate from the user-pool tokens so an Identity Pool problem never signs the user out.
+const loadIdentity = async (forceRefresh) => {
+  try {
+    const session = await fetchAuthSession({ forceRefresh });
+    return { identityId: session.identityId || null, credentials: session.credentials || null, identityError: null };
+  } catch (e) {
+    console.warn("[auth] Identity Pool credentials unavailable:", e?.name, e?.message);
+    return { identityId: null, credentials: null, identityError: e?.message || String(e) };
+  }
+};
+
+const SIGNED_OUT = { isLoading: false, isAuthenticated: false, user: null, identityId: null, credentials: null, identityError: null };
 
 const AuthContext = createContext(null);
 
@@ -47,16 +68,22 @@ const AuthContext = createContext(null);
 // Sign-in and sign-up happen on our own /login page, straight against the Cognito user pool.
 export function AuthProvider({ children, ...config }) {
   configureAmplify(config);
-  const [state, setState] = useState({ isLoading: true, isAuthenticated: false, user: null });
+  const [state, setState] = useState({ ...SIGNED_OUT, isLoading: true });
   const timerRef = useRef(null);
 
   const refresh = useCallback(async (forceRefresh = false) => {
     clearTimeout(timerRef.current);
     try {
-      const session = await fetchAuthSession({ forceRefresh });
-      const idToken = session.tokens?.idToken;
+      let tokens = null;
+      try {
+        tokens = await cognitoUserPoolsTokenProvider.getTokens({ forceRefresh });
+      } catch {
+        tokens = null;
+      }
+      const idToken = tokens?.idToken;
+      const identity = await loadIdentity(forceRefresh);
       if (!idToken) {
-        setState(SIGNED_OUT);
+        setState({ ...SIGNED_OUT, ...identity });
         return;
       }
       setState({
@@ -64,9 +91,10 @@ export function AuthProvider({ children, ...config }) {
         isAuthenticated: true,
         user: {
           id_token: idToken.toString(),
-          access_token: session.tokens?.accessToken?.toString(),
+          access_token: tokens?.accessToken?.toString(),
           profile: idToken.payload,
         },
+        ...identity,
       });
       // Keep the token handed to VerticeHub fresh: renew a minute before it expires.
       const exp = Number(idToken.payload?.exp) * 1000;
@@ -90,7 +118,7 @@ export function AuthProvider({ children, ...config }) {
         case "signedOut":
         case "tokenRefresh_failure":
           clearTimeout(timerRef.current);
-          setState(SIGNED_OUT);
+          refresh(); // back to a guest identity from the Identity Pool
           break;
         default:
           break;
@@ -109,10 +137,14 @@ export function AuthProvider({ children, ...config }) {
       // local session is cleared even if the revoke call fails
     }
     clearTimeout(timerRef.current);
-    setState(SIGNED_OUT);
-  }, []);
+    await refresh();
+  }, [refresh]);
 
-  const value = useMemo(() => ({ ...state, refresh, signOut, settings: config }), [state, refresh, signOut, config]);
+  const settingsRef = useRef(config);
+  const value = useMemo(
+    () => ({ ...state, refresh, signOut, settings: settingsRef.current }),
+    [state, refresh, signOut],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
